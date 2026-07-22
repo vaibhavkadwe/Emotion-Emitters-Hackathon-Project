@@ -1,29 +1,29 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #FBF8F3;
-  --color-surface: #FFFFFF;
-  --color-surface-sunken: #F3EDE3;
-  --color-border: #E7DECD;
-  --color-text-primary: #2A241C;
-  --color-text-secondary: #6B5F4F;
-  --color-text-muted: #A69A85;
+  --color-bg: #0F172A;
+  --color-surface: #1E293B;
+  --color-surface-sunken: #334155;
+  --color-border: #475569;
+  --color-text-primary: #F8FAFC;
+  --color-text-secondary: #CBD5E1;
+  --color-text-muted: #94A3B8;
 
-  --color-accent: #B5651D;
-  --color-accent-soft: #F0DFC6;
+  --color-accent: #F59E0B;
+  --color-accent-soft: rgba(245, 158, 11, 0.1);
 
-  --color-risk-critical: #B3261E;
-  --color-risk-high: #C2410C;
-  --color-risk-medium: #B5651D;
-  --color-risk-low: #7C8B4A;
-  --color-status-pass: #4B7B4F;
-  --color-status-fail: #B3261E;
-  --color-status-pending: #8A7B5C;
-  
-  --font-display: "Manrope", "Sora", sans-serif;
-  --font-sans: "Inter", "IBM Plex Sans", sans-serif;
-  --font-mono: "IBM Plex Mono", "JetBrains Mono", monospace;
-  
+  --color-risk-critical: #EF4444;
+  --color-risk-high: #F97316;
+  --color-risk-medium: #F59E0B;
+  --color-risk-low: #84CC16;
+  --color-status-pass: #10B981;
+  --color-status-fail: #EF4444;
+  --color-status-pending: #64748B;
+
+  --font-display: "Manrope", sans-serif;
+  --font-sans: "Inter", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
   --radius-lg: 8px;
 }
 
@@ -33,29 +33,8 @@
   }
 }
 
-/* Focus ring — accent-colored, visible in bright light */
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
-
-/* Scrollbar — warm tinted */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--color-surface-sunken); }
-::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
-
-/* Reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* Print */
-@media print {
-  .no-print { display: none !important; }
-  body { background: white; color: black; }
-}
+EOF

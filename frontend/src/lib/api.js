@@ -1,7 +1,28 @@
-const API_BASE = '/api';
+const API_BASE = 'http://127.0.0.1:8000/api';
+
+// ── Project context ──────────────────────────────────────────────────────────
+// Stores the active project ID. Falls back to legacy unscoped routes if null.
+let _activeProjectId = null;
+
+export const setActiveProjectId = (id) => { _activeProjectId = id; };
+export const getActiveProjectId = () => _activeProjectId;
+
+/**
+ * Build API path. If a projectId is active, use project-scoped routes.
+ * Otherwise fall back to legacy unscoped routes for backward compatibility.
+ */
+const projectPath = (path) => {
+  if (_activeProjectId) {
+    return `${API_BASE}/projects/${_activeProjectId}${path}`;
+  }
+  return `${API_BASE}${path}`;
+};
+
+
+// ── Dashboard & Risks ────────────────────────────────────────────────────────
 
 export const fetchDashboardData = async () => {
-  const res = await fetch(`${API_BASE}/dashboard`);
+  const res = await fetch(projectPath('/dashboard'));
   if (!res.ok) {
     throw new Error(`Failed to fetch dashboard data: ${res.statusText}`);
   }
@@ -37,20 +58,23 @@ export const acknowledgeRisk = async (riskId, optionId) => {
   return { success: true };
 };
 
+
+// ── Commissioning Console ────────────────────────────────────────────────────
+
 export const fetchTestPlan = async () => {
-  const res = await fetch(`${API_BASE}/test-plan`);
+  const res = await fetch(projectPath('/test-plan'));
   if (!res.ok) throw new Error(`Failed to fetch test plan: ${res.statusText}`);
   return await res.json();
 };
 
 export const fetchTestPlanState = async () => {
-  const res = await fetch(`${API_BASE}/test-plan/state`);
+  const res = await fetch(projectPath('/test-plan/state'));
   if (!res.ok) throw new Error(`Failed to fetch test plan state: ${res.statusText}`);
   return await res.json();
 };
 
 export const executeTest = async (testId, result, notes) => {
-  const res = await fetch(`${API_BASE}/test-plan/execute/${testId}`, {
+  const res = await fetch(projectPath(`/test-plan/execute/${testId}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ test_id: testId, result, notes })
@@ -59,14 +83,58 @@ export const executeTest = async (testId, result, notes) => {
   return await res.json();
 };
 
+
+// ── Report & Metrics ─────────────────────────────────────────────────────────
+
 export const fetchReport = async () => {
-  const res = await fetch(`${API_BASE}/report`);
+  const res = await fetch(projectPath('/report'));
   if (!res.ok) throw new Error(`Failed to fetch report: ${res.statusText}`);
   return await res.json();
 };
 
 export const fetchMetrics = async () => {
-  const res = await fetch(`${API_BASE}/ground-truth/metrics`);
+  const res = await fetch(projectPath('/ground-truth/metrics'));
   if (!res.ok) throw new Error(`Failed to fetch metrics: ${res.statusText}`);
+  return await res.json();
+};
+
+
+// ── Client & Project CRUD ────────────────────────────────────────────────────
+
+export const fetchClients = async () => {
+  const res = await fetch(`${API_BASE}/clients`);
+  if (!res.ok) throw new Error(`Failed to fetch clients: ${res.statusText}`);
+  return await res.json();
+};
+
+export const createClient = async (name) => {
+  const res = await fetch(`${API_BASE}/clients`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+  if (!res.ok) throw new Error(`Failed to create client: ${res.statusText}`);
+  return await res.json();
+};
+
+export const fetchProjects = async (clientId) => {
+  const res = await fetch(`${API_BASE}/clients/${clientId}/projects`);
+  if (!res.ok) throw new Error(`Failed to fetch projects: ${res.statusText}`);
+  return await res.json();
+};
+
+export const createProject = async (clientId, data) => {
+  const res = await fetch(`${API_BASE}/clients/${clientId}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) throw new Error(`Failed to create project: ${res.statusText}`);
+  return await res.json();
+};
+
+export const fetchProject = async (projectId) => {
+  const res = await fetch(`${API_BASE}/projects/${projectId}`);
+  if (!res.ok) throw new Error(`Failed to fetch project: ${res.statusText}`);
   return await res.json();
 };
