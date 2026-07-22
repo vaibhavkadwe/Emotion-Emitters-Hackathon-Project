@@ -1,53 +1,41 @@
-"""PathSentinel FastAPI application.
+"""PathSentinel FastAPI application — multi-tenant, Postgres-backed.
 
-Single file: load data, run agents on request, return ranked risk feed.
-No persistence needed for the demo — all state derived from seeded JSON.
+All project data lives in Supabase. Agents (cpm, procurement, workforce,
+weather, synthesizer, nc_detect) are unchanged — they receive the same
+plain-dict shapes they always have. The DAL (dal.py) bridges DB → dicts.
 """
 from __future__ import annotations
 
-import json
-import os
+import uuid
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from pydantic import BaseModel
-from dataclasses import asdict
+from sqlalchemy.orm import Session
 
-from cpm import compute_cpm, build_critical_path_chain
 from agents.procurement import run as proc_run
 from agents.workforce import run as wf_run
 from agents.weather import fetch_forecast, run as wx_run
 from synthesizer import synthesize
 from models import RiskEvent
 from nc_detect import detect as nc_detect
+from db import get_db, ClientDB, ProjectDB
+from dal import (
+    load_project_data, get_test_state, get_stored_risk_events,
+    save_test_result, save_risk_event, get_default_project_id,
+)
 
 load_dotenv()
 
-# ── load data once at startup ─────────────────────────────────────────────────
-ROOT = Path(__file__).parent.parent.resolve()   # -> /EPC
-DATA = ROOT / "data"
-
-schedule_doc = json.loads((DATA / "schedule.json").read_text())
-PROJECT = schedule_doc["project"]
-SCHEDULE = schedule_doc["tasks"]
-PROJECT_START = date.fromisoformat(PROJECT["start_date"])
-TODAY = date.fromisoformat(PROJECT["data_today"])
-
-PROC = json.loads((DATA / "procurement.json").read_text())
-WF = json.loads((DATA / "workforce.json").read_text())
-TEST_PLAN = json.loads((DATA / "test_plan.json").read_text())
-
-CPM, PROJECT_END_DAYS = compute_cpm(SCHEDULE)
-CPM_BY_TASK = {c["task_id"]: c for c in CPM}
-CP_CHAIN = build_critical_path_chain(SCHEDULE, CPM)
+ROOT = Path(__file__).parent.parent.resolve()
 
 # ── app ────────────────────────────────────────────────────────────────────────
-app = FastAPI(title="PathSentinel API", version="0.1.0")
+app = FastAPI(title="PathSentinel API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
@@ -60,32 +48,66 @@ class TestResult(BaseModel):
     notes: str = ""
 
 
-class TestPlanState(BaseModel):
-    results: dict = {}
-    executed: list[str] = []
-    risk_events: list[dict] = []
+class CreateClient(BaseModel):
+    name: str
+
+
+class CreateProject(BaseModel):
+    name: str
+    location: str = ""
+    latitude: float = 0.0
+    longitude: float = 0.0
+    tier: str = ""
+    start_date: str
+    data_today: str
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
-def _run_agents(risk_events: list = None) -> dict:
-    """Run all three specialist agents + Synthesizer, return dashboard payload.
-    If `risk_events` is None, pull accumulated events from app state so the
-    dashboard always reflects the current commissioning risk feed."""
+def _resolve_project_id(project_id: str) -> uuid.UUID:
+    """Parse a project_id string to UUID."""
+    try:
+        return uuid.UUID(project_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid project_id: {project_id}")
+
+
+def _run_agents_for_project(
+    db: Session,
+    project_id: uuid.UUID,
+    risk_events: list[RiskEvent] | None = None,
+) -> dict:
+    """Run all specialist agents + Synthesizer for a specific project.
+    Loads data from DB, runs agents on plain dicts, returns dashboard payload.
+    """
+    data = load_project_data(db, project_id)
+    PROJECT = data["PROJECT"]
+    SCHEDULE = data["SCHEDULE"]
+    PROC = data["PROC"]
+    WF = data["WF"]
+    CPM = data["CPM"]
+    CPM_BY_TASK = data["CPM_BY_TASK"]
+    CP_CHAIN = data["CP_CHAIN"]
+    PROJECT_START = data["PROJECT_START"]
+    TODAY = data["TODAY"]
+
     if risk_events is None:
-        state = _ensure_state()
-        risk_events = list(_stored_events(state))
+        risk_events = get_stored_risk_events(db, project_id)
 
     proc_flags = proc_run(PROC["items"], SCHEDULE, TODAY, PROC.get("risk_model"))
     wf_flags = wf_run(WF["crews"], WF["staffing_needs"], SCHEDULE, PROJECT_START, TODAY)
 
     lat, lon = PROJECT["latitude"], PROJECT["longitude"]
     forecast = fetch_forecast(lat, lon, days=14)
-    wx_flags = wx_run(SCHEDULE, CPM_BY_TASK, PROJECT, TODAY, forecast=forecast) if "_error" not in forecast else []
+    wx_flags = (
+        wx_run(SCHEDULE, CPM_BY_TASK, PROJECT, TODAY, forecast=forecast)
+        if "_error" not in forecast
+        else []
+    )
 
     raw_flags = proc_flags + wf_flags + wx_flags
     ranked, stats = synthesize(
         raw_flags, SCHEDULE, CPM, PROJECT_START,
-        risk_events=risk_events or []
+        risk_events=risk_events or [],
     )
     return {
         "baseline_finish": stats["baseline_finish"],
@@ -108,80 +130,129 @@ def _run_agents(risk_events: list = None) -> dict:
     }
 
 
-# ── routes ─────────────────────────────────────────────────────────────────────
-@app.get("/api/dashboard")
-def dashboard() -> dict[str, Any]:
-    """Full PM dashboard: CPM, ranked risks, mitigations."""
-    return _run_agents()
+# ══════════════════════════════════════════════════════════════════════════════
+# CRUD endpoints — clients & projects
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.post("/api/clients")
+def create_client(body: CreateClient, db: Session = Depends(get_db)) -> dict:
+    client = ClientDB(name=body.name)
+    db.add(client)
+    db.commit()
+    db.refresh(client)
+    return {"id": str(client.id), "name": client.name}
 
 
-@app.get("/api/test-plan")
-def get_test_plan() -> dict:
-    """Return structured test plan for commissioning console."""
-    return TEST_PLAN
+@app.get("/api/clients")
+def list_clients(db: Session = Depends(get_db)) -> list[dict]:
+    clients = db.query(ClientDB).order_by(ClientDB.created_at).all()
+    return [{"id": str(c.id), "name": c.name, "created_at": c.created_at.isoformat() if c.created_at else ""} for c in clients]
 
 
-STATE_FILE = DATA / "session_state.json"
-
-def _ensure_state() -> dict:
-    """Initialise persistent in-memory state. ponytail: in-proc dict;
-    swap for Redis/DB when state matters beyond session."""
-    if not hasattr(app.state, "test_state"):
-        if STATE_FILE.exists():
-            app.state.test_state = json.loads(STATE_FILE.read_text())
-        else:
-            app.state.test_state = {
-                "results": {},
-                "executed": [],
-                "risk_events": [],   # accumulated Module-B events, fed into Synthesizer every dashboard fetch
-            }
-    return app.state.test_state
-
-def _save_state(state: dict):
-    STATE_FILE.write_text(json.dumps(state))
-
-
-def _stored_events(state: dict) -> list[RiskEvent]:
-    """Materialise stored event dicts back into RiskEvent instances."""
-    return [RiskEvent(**e) for e in state.get("risk_events", [])]
+@app.post("/api/clients/{client_id}/projects")
+def create_project(client_id: str, body: CreateProject, db: Session = Depends(get_db)) -> dict:
+    cid = _resolve_project_id(client_id)
+    client = db.query(ClientDB).filter(ClientDB.id == cid).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    project = ProjectDB(
+        client_id=cid,
+        name=body.name,
+        location=body.location,
+        latitude=body.latitude,
+        longitude=body.longitude,
+        tier=body.tier,
+        start_date=date.fromisoformat(body.start_date),
+        data_today=date.fromisoformat(body.data_today),
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return {"id": str(project.id), "name": project.name, "client_id": str(project.client_id)}
 
 
-@app.get("/api/test-plan/state")
-def get_test_state() -> TestPlanState:
-    """Return current execution state (in-memory for demo)."""
-    return _ensure_state()
+@app.get("/api/clients/{client_id}/projects")
+def list_projects(client_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    cid = _resolve_project_id(client_id)
+    projects = db.query(ProjectDB).filter(ProjectDB.client_id == cid).order_by(ProjectDB.created_at).all()
+    return [
+        {
+            "id": str(p.id),
+            "name": p.name,
+            "location": p.location,
+            "start_date": p.start_date.isoformat(),
+            "created_at": p.created_at.isoformat() if p.created_at else "",
+        }
+        for p in projects
+    ]
 
 
-@app.post("/api/test-plan/execute/{test_id}")
-def post_test_result(test_id: str, body: TestResult) -> dict[str, Any]:
-    """Log a test result, detect NC, and fire integration loop."""
+@app.get("/api/projects/{project_id}")
+def get_project(project_id: str, db: Session = Depends(get_db)) -> dict:
+    pid = _resolve_project_id(project_id)
+    proj = db.query(ProjectDB).filter(ProjectDB.id == pid).first()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {
+        "id": str(proj.id),
+        "name": proj.name,
+        "client_id": str(proj.client_id),
+        "location": proj.location,
+        "latitude": proj.latitude,
+        "longitude": proj.longitude,
+        "tier": proj.tier,
+        "start_date": proj.start_date.isoformat(),
+        "data_today": proj.data_today.isoformat(),
+    }
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Project-scoped endpoints — same logic as before, but loading from DB
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/projects/{project_id}/dashboard")
+def project_dashboard(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    pid = _resolve_project_id(project_id)
+    return _run_agents_for_project(db, pid)
+
+
+@app.get("/api/projects/{project_id}/test-plan")
+def project_test_plan(project_id: str, db: Session = Depends(get_db)) -> dict:
+    pid = _resolve_project_id(project_id)
+    data = load_project_data(db, pid)
+    return data["TEST_PLAN"]
+
+
+@app.get("/api/projects/{project_id}/test-plan/state")
+def project_test_state(project_id: str, db: Session = Depends(get_db)) -> dict:
+    pid = _resolve_project_id(project_id)
+    return get_test_state(db, pid)
+
+
+@app.post("/api/projects/{project_id}/test-plan/execute/{test_id}")
+def project_execute_test(
+    project_id: str, test_id: str, body: TestResult,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    pid = _resolve_project_id(project_id)
+    data = load_project_data(db, pid)
+    TEST_PLAN = data["TEST_PLAN"]
+    TODAY = data["TODAY"]
+
     test = next((t for t in TEST_PLAN["tests"] if t["test_id"] == test_id), None)
     if not test:
-        return {"error": f"Unknown test_id: {test_id}"}
+        raise HTTPException(status_code=404, detail=f"Unknown test_id: {test_id}")
 
-    # ── NC detection (deterministic → LLM → unknown) ──────────────────────
+    # NC detection (deterministic → LLM → unknown) — unchanged
     verdict = nc_detect(test, body.result)
     is_nc = verdict.is_nc is True
     nc_reason = verdict.reason if verdict.is_nc is not None else ""
 
-    state = _ensure_state()
-    state["results"][test_id] = {
-        "result": body.result,
-        "notes": body.notes,
-        "timestamp": date.today().isoformat(),
-        "is_nc": is_nc,
-        "nc_reason": nc_reason,
-        "detection_tier": verdict.tier,
-    }
-    if test_id not in state["executed"]:
-        state["executed"].append(test_id)
+    # Persist to DB
+    save_test_result(db, pid, test_id, body.result, body.notes, is_nc, nc_reason, verdict.tier)
 
-    _save_state(state)
-
-    # ── integration loop: emit RiskEvent to Module A ───────────────────────
-    # Carry forward all previously-stored events so the Synthesizer's
-    # commissioning risk feed stays in sync with the dashboard.
-    risk_events: list[RiskEvent] = list(_stored_events(state))
+    # Integration loop: emit RiskEvent if NC
+    risk_events: list[RiskEvent] = get_stored_risk_events(db, pid)
     fired_this_call = 0
     if is_nc:
         phase = test.get("phase", "")
@@ -199,13 +270,11 @@ def post_test_result(test_id: str, body: TestResult) -> dict[str, Any]:
             ),
             raised_at=TODAY.isoformat(),
         )
+        save_risk_event(db, pid, ev)
         risk_events.append(ev)
-        # dedupe-stored by event_id (re-running the same test shouldn't double-count)
-        if not any(re["event_id"] == ev.event_id for re in state["risk_events"]):
-            state["risk_events"].append(asdict(ev))
         fired_this_call = 1
 
-    updated = _run_agents(risk_events=risk_events)
+    updated = _run_agents_for_project(db, pid, risk_events=risk_events)
 
     return {
         "test_id": test_id,
@@ -217,23 +286,26 @@ def post_test_result(test_id: str, body: TestResult) -> dict[str, Any]:
     }
 
 
-@app.get("/api/report")
-def get_report() -> dict[str, Any]:
-    """As-commissioned documentation package."""
-    state = _ensure_state()
-    tests = TEST_PLAN["tests"]
+@app.get("/api/projects/{project_id}/report")
+def project_report(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    pid = _resolve_project_id(project_id)
+    data = load_project_data(db, pid)
+    state = get_test_state(db, pid)
+    PROJECT = data["PROJECT"]
+    tests = data["TEST_PLAN"]["tests"]
     results = state["results"]
+    executed = set(state["executed"])
 
-    passed = sum(1 for tid in state["executed"] if results.get(tid, {}).get("is_nc") is False)
-    failed = sum(1 for tid in state["executed"] if results.get(tid, {}).get("is_nc") is True)
-    not_run = len(tests) - len(state["executed"])
+    passed = sum(1 for tid in executed if results.get(tid, {}).get("is_nc") is False)
+    failed = sum(1 for tid in executed if results.get(tid, {}).get("is_nc") is True)
+    not_run = len(tests) - len(executed)
 
     return {
         "project": PROJECT,
         "generated_at": date.today().isoformat(),
         "summary": {
             "total_tests": len(tests),
-            "executed": len(state["executed"]),
+            "executed": len(executed),
             "passed": passed,
             "failed": failed,
             "not_run": not_run,
@@ -259,38 +331,30 @@ def get_report() -> dict[str, Any]:
     }
 
 
-@app.get("/api/ground-truth/metrics")
-def get_metrics() -> dict:
-    """Demo metrics vs seeded ground truth. Shows actual system performance.
-
-    Honest scoring: only tests that have been EXECUTED contribute. A test
-    not yet run is not a detection *or* a miss — it's pending. Of the tests
-    that have been run, we compare the engine's `is_nc` verdict against
-    the seeded expected outcome.
-    """
-    state = _ensure_state()
+@app.get("/api/projects/{project_id}/ground-truth/metrics")
+def project_metrics(project_id: str, db: Session = Depends(get_db)) -> dict:
+    pid = _resolve_project_id(project_id)
+    data = load_project_data(db, pid)
+    state = get_test_state(db, pid)
+    TEST_PLAN = data["TEST_PLAN"]
     results = state["results"]
     executed = set(state["executed"])
 
-    # Seeded ground truth (from docs/ground_truth/commissioning.md)
-    seeded_nc_tests  = {"C006", "C010", "C012", "C014", "C020"}   # expected to be flagged
-    seeded_pass_tests = {"C001", "C002", "C003", "C004", "C005", "C007", "C008",
-                          "C009", "C011", "C013", "C015", "C016", "C017", "C018",
-                          "C019", "C021", "C022"}                  # expected to pass
+    seeded_nc_tests = {"C006", "C010", "C012", "C014", "C020"}
+    seeded_pass_tests = {
+        "C001", "C002", "C003", "C004", "C005", "C007", "C008",
+        "C009", "C011", "C013", "C015", "C016", "C017", "C018",
+        "C019", "C021", "C022",
+    }
 
-    # NC detection: among the seeded-NC tests that have been run, how many
-    # did the engine correctly flag as is_nc=True?
-    nc_run    = seeded_nc_tests & executed
+    nc_run = seeded_nc_tests & executed
     nc_caught = {tid for tid in nc_run if results.get(tid, {}).get("is_nc") is True}
     nc_missed = sorted(nc_run - nc_caught)
 
-    # False positives: among seeded-pass tests that have been run, how many
-    # did the engine incorrectly flag as NC?
-    fp_run    = seeded_pass_tests & executed
+    fp_run = seeded_pass_tests & executed
     false_pos = sorted({tid for tid in fp_run if results.get(tid, {}).get("is_nc") is True})
 
-    # Pending counts — surfaced so misses aren't inflated
-    nc_pending  = sorted(seeded_nc_tests - executed)
+    nc_pending = sorted(seeded_nc_tests - executed)
     pass_pending = sorted(seeded_pass_tests - executed)
 
     return {
@@ -300,14 +364,18 @@ def get_metrics() -> dict:
             "detected": len(nc_caught),
             "missed": nc_missed,
             "pending": nc_pending,
-            "accuracy": f"{len(nc_caught)}/{len(nc_run)} of executed seeded NCs"
-                        + (f" · {len(nc_pending)} still pending" if nc_pending else ""),
+            "accuracy": (
+                f"{len(nc_caught)}/{len(nc_run)} of executed seeded NCs"
+                + (f" · {len(nc_pending)} still pending" if nc_pending else "")
+            ),
         },
         "false_positives": {
             "executed_passes": len(fp_run),
             "false_positives": false_pos,
-            "rate": f"{len(false_pos)}/{len(fp_run)} of executed seeded passes wrongly flagged"
-                    + (f" · {len(pass_pending)} still pending" if pass_pending else ""),
+            "rate": (
+                f"{len(false_pos)}/{len(fp_run)} of executed seeded passes wrongly flagged"
+                + (f" · {len(pass_pending)} still pending" if pass_pending else "")
+            ),
         },
         "test_automation": f"{len(executed)}/{len(TEST_PLAN['tests'])} test records generated",
         "procurement_lead_time": {
@@ -321,7 +389,60 @@ def get_metrics() -> dict:
     }
 
 
-# Serve frontend build
+# ══════════════════════════════════════════════════════════════════════════════
+# Legacy unscoped routes — auto-resolve to default demo project
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/dashboard")
+def dashboard_legacy(db: Session = Depends(get_db)) -> dict[str, Any]:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database. Run seed_demo.py first.")
+    return _run_agents_for_project(db, pid)
+
+
+@app.get("/api/test-plan")
+def test_plan_legacy(db: Session = Depends(get_db)) -> dict:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database. Run seed_demo.py first.")
+    data = load_project_data(db, pid)
+    return data["TEST_PLAN"]
+
+
+@app.get("/api/test-plan/state")
+def test_state_legacy(db: Session = Depends(get_db)) -> dict:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database.")
+    return get_test_state(db, pid)
+
+
+@app.post("/api/test-plan/execute/{test_id}")
+def execute_test_legacy(test_id: str, body: TestResult, db: Session = Depends(get_db)) -> dict[str, Any]:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database.")
+    return project_execute_test(str(pid), test_id, body, db)
+
+
+@app.get("/api/report")
+def report_legacy(db: Session = Depends(get_db)) -> dict[str, Any]:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database.")
+    return project_report(str(pid), db)
+
+
+@app.get("/api/ground-truth/metrics")
+def metrics_legacy(db: Session = Depends(get_db)) -> dict:
+    pid = get_default_project_id(db)
+    if not pid:
+        raise HTTPException(status_code=404, detail="No projects in database.")
+    return project_metrics(str(pid), db)
+
+
+# ── Serve frontend build ─────────────────────────────────────────────────────
 dist = ROOT / "frontend" / "dist"
 if dist.exists():
     app.mount("/", StaticFiles(directory=str(dist), html=True))
