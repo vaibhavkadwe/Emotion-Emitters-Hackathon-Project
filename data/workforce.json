@@ -1,0 +1,24 @@
+{
+  "crews": {
+    "civil":         {"headcount_planned": [18,18,18,18,18,18,18,18,18,18,18,18], "trade": "civil"},
+    "structural":    {"headcount_planned": [22,22,22,22,22,22,22,22,22,22,22,22], "trade": "structural"},
+    "electrical":    {"headcount_planned": [20,20,20,14,12,17,20,20,20,20,20,20], "trade": "electrical"},
+    "mechanical":    {"headcount_planned": [18,18,18,18,18,18,18,18,18,18,18,18], "trade": "mechanical"},
+    "it":            {"headcount_planned": [14,14,14,14,14,14,14,14,14,14,14,14], "trade": "it"},
+    "commissioning": {"headcount_planned": [10,10,10,10,10,10,10,10,10,10,10,10], "trade": "commissioning"}
+  },
+  "staffing_needs": [
+    {"task_id": "T003", "trade": "civil",         "headcount_required": 18, "window_weeks": [1,2]},
+    {"task_id": "T004", "trade": "civil",         "headcount_required": 20, "window_weeks": [2,3,4]},
+    {"task_id": "T006", "trade": "structural",    "headcount_required": 22, "window_weeks": [4,5,6,7,8]},
+    {"task_id": "T011", "trade": "electrical",    "headcount_required": 18, "window_weeks": [6,7]},
+    {"task_id": "T013", "trade": "electrical",    "headcount_required": 16, "window_weeks": [7,8]},
+    {"task_id": "T014", "trade": "electrical",    "headcount_required": 8,  "window_weeks": [8]},
+    {"task_id": "T016", "trade": "electrical",    "headcount_required": 20, "window_weeks": [7,8,9]},
+    {"task_id": "T021", "trade": "mechanical",    "headcount_required": 18, "window_weeks": [7,8,9]},
+    {"task_id": "T023", "trade": "mechanical",    "headcount_required": 18, "window_weeks": [8,9,10]},
+    {"task_id": "T024", "trade": "mechanical",    "headcount_required": 14, "window_weeks": [9,10]},
+    {"task_id": "T032", "trade": "it",            "headcount_required": 14, "window_weeks": [11,12]},
+    {"task_id": "T041", "trade": "commissioning", "headcount_required": 10, "window_weeks": [14,15]}
+  ]
+}

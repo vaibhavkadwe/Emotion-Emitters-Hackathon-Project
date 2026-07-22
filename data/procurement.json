@@ -1,0 +1,18 @@
+{
+  "items": [
+    {"item_id": "P001", "equipment": "10MVA Diesel Generator (Unit 1)",   "vendor": "Cummins India",     "order_date": "2026-04-01", "contracted_lead_time_days": 110, "promised_delivery_date": "2026-07-22", "linked_task_id": "T012"},
+    {"item_id": "P002", "equipment": "10MVA Diesel Generator (Unit 2)",   "vendor": "Cummins India",     "order_date": "2026-04-01", "contracted_lead_time_days": 110, "promised_delivery_date": "2026-07-25", "linked_task_id": "T012"},
+    {"item_id": "P007", "equipment": "10MVA Diesel Generator (Unit 3)",   "vendor": "Cummins India",     "order_date": "2026-04-01", "contracted_lead_time_days": 120, "promised_delivery_date": "2026-07-30", "linked_task_id": "T012"},
+    {"item_id": "P003", "equipment": "33kV MV Switchgear panel lineup",  "vendor": "ABB India",         "order_date": "2026-04-15", "contracted_lead_time_days": 95,  "promised_delivery_date": "2026-08-01", "linked_task_id": "T010"},
+    {"item_id": "P004", "equipment": "1500kVA UPS System A",              "vendor": "Vertiv",            "order_date": "2026-04-20", "contracted_lead_time_days": 100, "promised_delivery_date": "2026-08-05", "linked_task_id": "T015"},
+    {"item_id": "P005", "equipment": "1500kVA UPS System B",              "vendor": "Vertiv",            "order_date": "2026-04-20", "contracted_lead_time_days": 100, "promised_delivery_date": "2026-08-08", "linked_task_id": "T015"},
+    {"item_id": "P006", "equipment": "Induced-draft Cooling Tower (x4)", "vendor": "Hamon India",       "order_date": "2026-04-25", "contracted_lead_time_days": 105, "promised_delivery_date": "2026-07-30", "linked_task_id": "T020"},
+    {"item_id": "P008", "equipment": "500TR Water-cooled Chiller (x3)",  "vendor": "Trane India",       "order_date": "2026-04-25", "contracted_lead_time_days": 105, "promised_delivery_date": "2026-08-04", "linked_task_id": "T022"}
+  ],
+  "risk_model": {
+    "buffer_thin_days": 14,
+    "buffer_zero_days": 0,
+    "vendor_self_late_buffer_days": 14,
+    "description": "Flag raised when (a) days of buffer between promised and required < buffer_thin_days, OR (b) buffer <= 0 (vendor missed date), OR (c) contracted lead time + order_date implies vendor was already late on order placement (vendor-self-late). Severity scales with how thin the buffer is."
+  }
+}

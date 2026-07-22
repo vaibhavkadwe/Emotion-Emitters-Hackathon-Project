@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #FBF8F3;
+  --color-surface: #FFFFFF;
+  --color-surface-sunken: #F3EDE3;
+  --color-border: #E7DECD;
+  --color-text-primary: #2A241C;
+  --color-text-secondary: #6B5F4F;
+  --color-text-muted: #A69A85;
+
+  --color-accent: #B5651D;
+  --color-accent-soft: #F0DFC6;
+
+  --color-risk-critical: #B3261E;
+  --color-risk-high: #C2410C;
+  --color-risk-medium: #B5651D;
+  --color-risk-low: #7C8B4A;
+  --color-status-pass: #4B7B4F;
+  --color-status-fail: #B3261E;
+  --color-status-pending: #8A7B5C;
+  
+  --font-display: "Manrope", "Sora", sans-serif;
+  --font-sans: "Inter", "IBM Plex Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", monospace;
+  
+  --radius-lg: 8px;
+}
+
+@layer base {
+  body {
+    @apply bg-[var(--color-bg)] text-[var(--color-text-primary)] font-sans;
+  }
+}
+
+/* Focus ring — accent-colored, visible in bright light */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Scrollbar — warm tinted */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--color-surface-sunken); }
+::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Print */
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; color: black; }
+}
